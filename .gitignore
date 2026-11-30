@@ -1,0 +1,8 @@
+vault/private/*
+!vault/private/README.md
+generated/
+__pycache__/
+*.pyc
+.env
+*.local.md
+grokbot-skill.md

@@ -1,0 +1,99 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: ruff (Python)
+        run: pipx run ruff check --select E,F,W --ignore E501 lifeos.py tests
+      - name: shellcheck (install.sh)
+        run: shellcheck install.sh tests/claude_e2e.sh
+      - name: PSScriptAnalyzer (install.ps1)
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $r = Invoke-ScriptAnalyzer -Path install.ps1 -Severity Error
+          $r | Format-Table
+          if ($r) { exit 1 }
+
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - name: Unit tests
+        run: python -m unittest discover -s tests -t . -v
+
+  installer-unix:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, macos-latest] }
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.sh in a temp HOME (twice, to prove idempotence)
+        run: |
+          export HOME="$(mktemp -d)"
+          mkdir -p "$HOME/.claude" && printf '# my own rules\n' > "$HOME/.claude/CLAUDE.md"
+          bash install.sh --no-ollama
+          bash install.sh --no-ollama
+          "$HOME/.local/bin/lifeos" status
+          grep -q '^# my own rules' "$HOME/.claude/CLAUDE.md"
+          test "$(grep -c 'LIFEOS:BEGIN' "$HOME/.claude/CLAUDE.md")" = 1
+          grep -q 'Forrest Jones' "$HOME/.gemini/GEMINI.md"
+          grep -q 'Forrest Jones' "$HOME/.codex/AGENTS.md"
+          test "$(find "$HOME/.lifeos/backups" -name CLAUDE.md | wc -l | tr -d ' ')" = 1
+          "$HOME/.local/bin/lifeos" remember "CI run verified"
+          grep -q 'CI run verified' "$HOME/.codex/AGENTS.md"
+          "$HOME/.local/bin/lifeos" uninstall
+          grep -q '^# my own rules' "$HOME/.claude/CLAUDE.md"
+          ! grep -q 'LIFEOS:BEGIN' "$HOME/.claude/CLAUDE.md"
+
+  installer-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: install.ps1 in a temp HOME (twice, to prove idempotence)
+        shell: pwsh
+        run: |
+          $h = Join-Path $env:RUNNER_TEMP 'home'; New-Item -ItemType Directory -Force $h | Out-Null
+          $env:HOME = $h; $env:USERPROFILE = $h; $env:LIFEOS_NO_PATH = '1'
+          ./install.ps1 --no-ollama
+          ./install.ps1 --no-ollama
+          & (Join-Path $h '.local\bin\lifeos.cmd') status
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Select-String -Path (Join-Path $h '.claude\CLAUDE.md') -Pattern 'LIFEOS:BEGIN' -Quiet)) { exit 1 }
+          if (-not (Select-String -Path (Join-Path $h '.codex\AGENTS.md') -Pattern 'Forrest Jones' -Quiet)) { exit 1 }
+          if ((Select-String -Path (Join-Path $h '.claude\CLAUDE.md') -Pattern 'LIFEOS:BEGIN').Count -ne 1) { exit 1 }
+      - name: install.ps1 via irm | iex style (clone path)
+        shell: pwsh
+        run: |
+          $h = Join-Path $env:RUNNER_TEMP 'home2'; New-Item -ItemType Directory -Force $h | Out-Null
+          $env:HOME = $h; $env:USERPROFILE = $h; $env:LIFEOS_NO_PATH = '1'
+          $env:LIFEOS_REPO = "${{ github.server_url }}/${{ github.repository }}"
+          Get-Content ./install.ps1 -Raw | Invoke-Expression
+          if (-not (Test-Path (Join-Path $h '.lifeos\LIFEOS.md'))) { exit 1 }
+
+  claude-code-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+      - name: Claude Code reads the LifeOS context (fake API, no key needed)
+        run: bash tests/claude_e2e.sh
