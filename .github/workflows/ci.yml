@@ -27,7 +27,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.9", "3.13"]
+        python: ["3.10", "3.13"]
+        include:
+          - os: windows-latest
+            python: "3.9"   # oldest tested; 3.9 is not offered on ubuntu-26.04 runners
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
