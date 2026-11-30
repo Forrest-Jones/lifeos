@@ -81,6 +81,11 @@ def backup(path: Path):
     return dest
 
 
+def _write(path: Path, text: str):
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:  # LF on every OS (py3.8+)
+        fh.write(text)
+
+
 def write_file(path: Path, text: str, dry=False):
     """Write only if content changed; back up any existing different file first."""
     if path.exists() and path.read_text(encoding="utf-8") == text:
@@ -89,7 +94,7 @@ def write_file(path: Path, text: str, dry=False):
         return "would write"
     path.parent.mkdir(parents=True, exist_ok=True)
     b = backup(path)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    _write(path, text)
     return f"updated (backup: {b})" if b else "created"
 
 
@@ -222,7 +227,7 @@ def build(include_private=False, quiet=False):
         a / "Modelfile": modelfile(short),
     }
     for p, t in files.items():
-        p.write_text(t, encoding="utf-8", newline="\n")
+        _write(p, t)
     if not quiet:
         say(f"Built {lhome() / 'LIFEOS.md'} ({len(full)} chars) and {len(files) - 1} adapters in {a}")
     return full, short
